@@ -10,6 +10,16 @@ class AdminNotificationLink {
   final String text;
   final String url;
 
+  bool get isPremiumUpgrade {
+    final lower = url.trim().toLowerCase();
+    return lower == '/premium' ||
+        lower == 'premium' ||
+        lower == 'pricing' ||
+        lower == '/pricing' ||
+        lower == 'matricet://premium' ||
+        lower == 'matricet://pricing';
+  }
+
   String get actionButtonLabel {
     final clean = text.trim();
     final lower = url.trim().toLowerCase();
@@ -19,10 +29,10 @@ class AdminNotificationLink {
           ? clean
           : 'Join Challenge';
     }
-    if (lower == 'pricing') {
+    if (isPremiumUpgrade) {
       return clean.isNotEmpty && clean.toLowerCase() != 'open link'
           ? clean
-          : 'Upgrade to Premium';
+          : 'Activate Premium';
     }
     if (lower.contains('t.me/matricetbot') || lower.contains('matricetbot')) {
       return clean.isNotEmpty && clean.toLowerCase() != 'open link'
@@ -81,7 +91,7 @@ class AdminNotificationLinkParser {
   );
 
   static final RegExp _markdownLinkRegex = RegExp(
-    r'\[([^\]\r\n]+)\]\(((?:https?://|tg://|t\.me/|challenge:|pricing|market|mailto:|tel:)[^\)\s]+)\)',
+    r'\[([^\]\r\n]+)\]\(((?:https?://|tg://|t\.me/|challenge:|matricet://|/premium|/pricing|pricing|premium|market|mailto:|tel:)[^\)\s]*)\)',
     caseSensitive: false,
   );
 

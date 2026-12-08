@@ -121,6 +121,23 @@ void main() {
       );
       expect(link.actionButtonLabel, equals('Join Challenge'));
     });
+
+    test('resolves premium route links to Activate Premium', () {
+      const routeLink = AdminNotificationLink(text: '', url: '/premium');
+      expect(routeLink.isPremiumUpgrade, isTrue);
+      expect(routeLink.actionButtonLabel, equals('Activate Premium'));
+
+      const aliasLink = AdminNotificationLink(text: '', url: 'pricing');
+      expect(aliasLink.isPremiumUpgrade, isTrue);
+      expect(aliasLink.actionButtonLabel, equals('Activate Premium'));
+
+      const schemeLink = AdminNotificationLink(
+        text: '',
+        url: 'matricet://premium',
+      );
+      expect(schemeLink.isPremiumUpgrade, isTrue);
+      expect(schemeLink.actionButtonLabel, equals('Activate Premium'));
+    });
   });
 
   group('NotificationComposeScreen UI & Zero Overflow', () {
@@ -163,6 +180,7 @@ void main() {
       expect(find.text('Upgrade to Premium'), findsNothing);
 
       // Verify requested action chips are present
+      expect(find.text('Activate Premium'), findsOneWidget);
       expect(find.text('Play Store'), findsOneWidget);
       expect(find.text('Telegram Channel'), findsOneWidget);
       expect(find.text('Telegram Support'), findsOneWidget);
@@ -213,6 +231,17 @@ void main() {
 
       expect(
         find.textContaining('https://t.me/matricetbot'),
+        findsWidgets,
+      );
+
+      // Tap Activate Premium chip
+      await tester.ensureVisible(find.text('Activate Premium').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Activate Premium').first);
+      await tester.pumpAndSettle();
+
+      expect(
+        find.textContaining('[a href="/premium"]Activate Premium[/a]'),
         findsWidgets,
       );
 

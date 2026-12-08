@@ -497,6 +497,11 @@ class _NotificationComposeScreenState extends State<NotificationComposeScreen> {
                       const SizedBox(height: AppSizes.spaceBtwItems),
                       _QuickInsertTagToolbar(
                         onInsertChallenge: _showChallengePickerDialog,
+                        onInsertActivatePremium: () => _insertTag(
+                          '[a href="/premium"]',
+                          '[/a]',
+                          'Activate Premium',
+                        ),
                         onInsertPlayStore: () => _insertTag(
                           '[a href="https://play.google.com/store/apps/details?id=com.abopia.matricet"]',
                           '[/a]',
@@ -901,6 +906,7 @@ class _UserResultTile extends StatelessWidget {
 class _QuickInsertTagToolbar extends StatelessWidget {
   const _QuickInsertTagToolbar({
     required this.onInsertChallenge,
+    required this.onInsertActivatePremium,
     required this.onInsertPlayStore,
     required this.onInsertTelegramChannel,
     required this.onInsertTelegramSupport,
@@ -910,6 +916,7 @@ class _QuickInsertTagToolbar extends StatelessWidget {
   });
 
   final VoidCallback onInsertChallenge;
+  final VoidCallback onInsertActivatePremium;
   final VoidCallback onInsertPlayStore;
   final VoidCallback onInsertTelegramChannel;
   final VoidCallback onInsertTelegramSupport;
@@ -954,6 +961,14 @@ class _QuickInsertTagToolbar extends StatelessWidget {
                 color: const Color(0xFFE65100),
                 onTap: onInsertChallenge,
                 tooltip: 'Select active/upcoming challenge & insert link',
+              ),
+              const SizedBox(width: 6),
+              _ToolbarChip(
+                label: 'Activate Premium',
+                icon: Iconsax.crown_copy,
+                color: const Color(0xFFD97706),
+                onTap: onInsertActivatePremium,
+                tooltip: 'Insert Activate Premium action linking to Buy Premium page',
               ),
               const SizedBox(width: 6),
               _ToolbarChip(
@@ -1482,7 +1497,9 @@ class _LiveStudentPreviewCardState extends State<_LiveStudentPreviewCard> {
                       width: double.infinity,
                       child: ElevatedButton.icon(
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.primary,
+                          backgroundColor: primaryLink.isPremiumUpgrade
+                              ? const Color(0xFFD97706)
+                              : AppColors.primary,
                           foregroundColor: Colors.white,
                           padding: const EdgeInsets.symmetric(
                             horizontal: 16,
@@ -1495,7 +1512,12 @@ class _LiveStudentPreviewCardState extends State<_LiveStudentPreviewCard> {
                           ),
                           elevation: 0,
                         ),
-                        icon: const Icon(Iconsax.link_21_copy, size: 16),
+                        icon: Icon(
+                          primaryLink.isPremiumUpgrade
+                              ? Iconsax.crown_copy
+                              : Iconsax.link_21_copy,
+                          size: 16,
+                        ),
                         label: Text(
                           primaryLink.actionButtonLabel,
                           style: const TextStyle(
