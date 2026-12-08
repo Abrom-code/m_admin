@@ -96,9 +96,208 @@ class NotificationsScreen extends StatelessWidget {
                     ),
             );
           }),
+          Obx(() {
+            final draft = controller.draft.value;
+            if (draft == null || !draft.hasContent) {
+              return const SizedBox.shrink();
+            }
+            return Padding(
+              padding: const EdgeInsets.only(top: AppSizes.sm),
+              child: _SessionDraftBanner(
+                draft: draft,
+                onOpen: () {
+                  FocusManager.instance.primaryFocus?.unfocus();
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) =>
+                          NotificationComposeScreen(controller: controller),
+                    ),
+                  );
+                },
+                onDiscard: controller.clearDraft,
+              ),
+            );
+          }),
           const SizedBox(height: AppSizes.spaceBtwItems),
           Expanded(child: _NotificationsList(controller: controller)),
         ],
+      ),
+    );
+  }
+}
+
+class _SessionDraftBanner extends StatelessWidget {
+  const _SessionDraftBanner({
+    required this.draft,
+    required this.onOpen,
+    required this.onDiscard,
+  });
+
+  final NotificationDraft draft;
+  final VoidCallback onOpen;
+  final VoidCallback onDiscard;
+
+  String _audienceLabel() {
+    switch (draft.audience) {
+      case 'all':
+        return 'All students';
+      case 'stream:Natural':
+        return 'Natural stream';
+      case 'stream:Social':
+        return 'Social stream';
+      case 'status:active':
+        return 'Active (premium)';
+      case 'status:inactive':
+        return 'Inactive users';
+      case 'status:pending':
+        return 'Pending users';
+      case 'user':
+        final u = draft.selectedUser;
+        if (u == null) return 'Specific user';
+        final full = '${u.firstName} ${u.lastName}'.trim();
+        return full.isNotEmpty ? full : u.email;
+      default:
+        return draft.audience;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = AppHelperFunctions.isDark(context);
+    final accent = draft.wasSent ? AppColors.primary : AppColors.warning;
+    final title = draft.title.trim();
+    final body = draft.body.trim();
+    final headline = title.isNotEmpty
+        ? title
+        : (body.isNotEmpty ? body : '(No title)');
+
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSizes.md,
+        vertical: AppSizes.sm,
+      ),
+      decoration: BoxDecoration(
+        color: accent.withValues(alpha: dark ? 0.14 : 0.07),
+        borderRadius: BorderRadius.circular(AppSizes.borderRadiusMd),
+        border: Border.all(color: accent.withValues(alpha: 0.4)),
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final isNarrow = constraints.maxWidth < 520;
+          final badge = Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(
+              color: accent.withValues(alpha: 0.16),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Text(
+              draft.wasSent ? 'SENT DRAFT' : 'UNSENT DRAFT',
+              style: TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.4,
+                color: accent,
+              ),
+            ),
+          );
+
+          final info = Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  badge,
+                  Text(
+                    'To: ${_audienceLabel()}',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                headline,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+              ),
+              if (title.isNotEmpty && body.isNotEmpty)
+                Text(
+                  body,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+            ],
+          );
+
+          final actions = Wrap(
+            spacing: AppSizes.xs,
+            runSpacing: AppSizes.xs,
+            children: [
+              TextButton(
+                onPressed: onDiscard,
+                child: const Text('Discard'),
+              ),
+              FilledButton.icon(
+                onPressed: onOpen,
+                style: FilledButton.styleFrom(
+                  backgroundColor: accent,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSizes.sm,
+                    vertical: 6,
+                  ),
+                ),
+                icon: Icon(
+                  draft.wasSent
+                      ? Iconsax.edit_2_copy
+                      : Iconsax.document_text_copy,
+                  size: 15,
+                ),
+                label: Text(
+                  draft.wasSent ? 'Edit & Resend' : 'Resume Draft',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+            ],
+          );
+
+          if (isNarrow) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                info,
+                const SizedBox(height: AppSizes.xs),
+                Align(alignment: Alignment.centerRight, child: actions),
+              ],
+            );
+          }
+
+          return Row(
+            children: [
+              Icon(
+                draft.wasSent
+                    ? Iconsax.document_copy
+                    : Iconsax.edit_2_copy,
+                size: 20,
+                color: accent,
+              ),
+              const SizedBox(width: AppSizes.sm),
+              Expanded(child: info),
+              const SizedBox(width: AppSizes.sm),
+              actions,
+            ],
+          );
+        },
       ),
     );
   }

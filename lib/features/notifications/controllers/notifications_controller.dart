@@ -2,9 +2,37 @@ import 'dart:async';
 import 'package:get/get.dart';
 import 'package:m_admin/data/repositories/notifications_repository.dart';
 import 'package:m_admin/features/notifications/models/admin_notification_model.dart';
+import 'package:m_admin/features/users/models/admin_user_model.dart';
 import 'package:m_admin/utils/exceptions/exception_handler.dart';
 import 'package:m_admin/utils/helpers/ethiopian_time_helper.dart';
 import 'package:m_admin/utils/helpers/snackbar_helper.dart';
+
+/// In-memory notification draft kept only for the active app session.
+class NotificationDraft {
+  const NotificationDraft({
+    this.title = '',
+    this.body = '',
+    this.type = 'announcement',
+    this.audience = 'all',
+    this.selectedUser,
+    this.scheduledAt,
+    this.wasSent = false,
+  });
+
+  final String title;
+  final String body;
+  final String type;
+  final String audience;
+  final AdminUserModel? selectedUser;
+  final DateTime? scheduledAt;
+  final bool wasSent;
+
+  bool get hasContent =>
+      title.trim().isNotEmpty ||
+      body.trim().isNotEmpty ||
+      selectedUser != null ||
+      scheduledAt != null;
+}
 
 class NotificationsController extends GetxController {
   static NotificationsController get instance => Get.find();
@@ -101,6 +129,37 @@ class NotificationsController extends GetxController {
   void changePage(int next) {
     page.value = next;
     load();
+  }
+
+  /// Session-only draft (unsent compose state or last sent notification).
+  /// Never persisted to disk so closing the app clears it automatically.
+  final draft = Rxn<NotificationDraft>();
+
+  bool get hasDraft => draft.value?.hasContent ?? false;
+
+  void saveDraft({
+    required String title,
+    required String body,
+    required String type,
+    required String audience,
+    AdminUserModel? selectedUser,
+    DateTime? scheduledAt,
+    bool wasSent = false,
+  }) {
+    final next = NotificationDraft(
+      title: title,
+      body: body,
+      type: type,
+      audience: audience,
+      selectedUser: selectedUser,
+      scheduledAt: scheduledAt,
+      wasSent: wasSent,
+    );
+    draft.value = next.hasContent ? next : null;
+  }
+
+  void clearDraft() {
+    draft.value = null;
   }
 
   Future<bool> send({

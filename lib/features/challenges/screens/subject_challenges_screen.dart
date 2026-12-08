@@ -199,29 +199,33 @@ class _SubjectChallengesScreenState extends State<SubjectChallengesScreen> {
   }
 
   List<LeaderboardChallengeModel> get _subjectChallenges {
-    final query = _searchQuery.value.trim().toLowerCase();
-    final status = _statusFilter.value.toLowerCase();
+    final query = _searchQuery.value.trim();
+    final status = _statusFilter.value;
 
     return _ctrl.challenges.where((c) {
       if (!_matchesSubject(c)) return false;
-      if (status != 'all' && c.status.toLowerCase() != status) return false;
+      if (!ChallengesListController.matchesStatusFilter(c, status)) {
+        return false;
+      }
       if (query.isNotEmpty) {
-        final matchTitle = c.title.toLowerCase().contains(query);
-        final matchId = c.id.toLowerCase().contains(query);
-        return matchTitle || matchId;
+        return ChallengesListController.matchesSearchQuery(
+          c,
+          query,
+          resolvedSubjectName: widget.subjectName,
+        );
       }
       return true;
     }).toList();
   }
 
   int _countByStatus(String status) {
-    final allForSubject = _ctrl.challenges.where(_matchesSubject);
-    if (status == 'all') return allForSubject.length;
-    if (status == 'live') return allForSubject.where((c) => c.isLive).length;
-    if (status == 'scheduled') return allForSubject.where((c) => c.isScheduled).length;
-    if (status == 'closed') return allForSubject.where((c) => c.isClosed || c.isArchived).length;
-    if (status == 'draft') return allForSubject.where((c) => c.isDraft).length;
-    return 0;
+    return _ctrl.challenges
+        .where(
+          (c) =>
+              _matchesSubject(c) &&
+              ChallengesListController.matchesStatusFilter(c, status),
+        )
+        .length;
   }
 
   void _confirmPublish(BuildContext context, LeaderboardChallengeModel challenge) {
@@ -533,7 +537,7 @@ class _SubjectChallengesScreenState extends State<SubjectChallengesScreen> {
                           autofocus: false,
                           style: const TextStyle(fontSize: 11.5),
                           decoration: InputDecoration(
-                            hintText: 'Search in ${widget.subjectName}...',
+                            hintText: 'Search title, status, stream, set, ID in ${widget.subjectName}...',
                             hintStyle: const TextStyle(fontSize: 11),
                             prefixIcon: const Icon(Iconsax.search_normal_copy, size: 13),
                             suffixIcon: Obx(() => _searchQuery.value.isNotEmpty

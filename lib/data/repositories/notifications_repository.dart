@@ -54,20 +54,79 @@ class NotificationsRepository {
     }
   }
 
+  /// [audience]: `'all'` | `'stream:<name>'` | `'status:<status>'` | `'user:<uid>'`
+  static Map<String, dynamic> buildBroadcastRequestBody({
+    required String title,
+    required String body,
+    required String type,
+    required String audience,
+    Map<String, dynamic> payload = const {},
+    bool saveToDb = true,
+    DateTime? scheduledAt,
+  }) {
+    final String edgeAudience;
+    String? edgeTargetStream;
+    String? edgeTargetStatus;
+    String? edgeUserId;
+
+    final aud = audience.trim().toLowerCase();
+    if (aud == 'all') {
+      edgeAudience = 'all';
+    } else if (aud.startsWith('stream:')) {
+      edgeAudience = 'stream';
+      edgeTargetStream = aud.substring(7).trim().toLowerCase();
+    } else if (aud.startsWith('status:')) {
+      edgeAudience = 'status';
+      final rawStatus = aud.substring(7).trim().toLowerCase();
+      edgeTargetStatus =
+          (rawStatus.isNotEmpty && rawStatus != 'all' && rawStatus != 'both')
+              ? rawStatus
+              : null;
+    } else if (aud.startsWith('user:')) {
+      edgeAudience = 'user';
+      edgeUserId = audience.trim().substring(5).trim();
+    } else {
+      edgeAudience = 'all';
+    }
+
+    final effectivePayload = <String, dynamic>{
+      ...payload,
+      'target_status': ?edgeTargetStatus,
+      if (scheduledAt != null)
+        'scheduled_at': scheduledAt.toUtc().toIso8601String(),
+      if (scheduledAt != null)
+        'scheduled_at_eat':
+            EthiopianTimeHelper.formatDateTimeWithEth(scheduledAt),
+    };
+
+    return {
+      'event': 'announcement',
+      'title': title,
+      'body': body,
+      'type': type,
+      'audience': edgeAudience,
+      'target_stream': ?edgeTargetStream,
+      'target_status': ?edgeTargetStatus,
+      'user_id': ?edgeUserId,
+      if (scheduledAt != null)
+        'scheduled_at': scheduledAt.toUtc().toIso8601String(),
+      'payload': effectivePayload,
+      'skip_db': !saveToDb,
+    };
+  }
+
   /// Sends a broadcast or user-targeted notification.
   ///
   /// Steps:
-  ///   1. Inserts the row into `notifications` — the student app's Realtime
-  ///      listener picks this up instantly when the app is foregrounded.
-  ///   2. Calls the `send-push` edge function for FCM delivery — this reaches
-  ///      students whose app is backgrounded or killed.
+  ///   1. Calls the `send-push` edge function, which persists eligible rows
+  ///      into `notifications` (with stream/status targeting) and dispatches
+  ///      FCM delivery to matching student devices.
   ///
   /// The edge function sends a **data-only** FCM message (no system notification
   /// payload). The student app handles it in its background handler and shows
-  /// a local notification itself — avoiding a duplicate when the app is open
-  /// (the Realtime listener already showed it).
+  /// a local notification itself.
   ///
-  /// [audience]: `'all'` | `'stream:<name>'` | `'user:<uid>'`
+  /// [audience]: `'all'` | `'stream:<name>'` | `'status:<status>'` | `'user:<uid>'`
   Future<void> sendBroadcast({
     required String title,
     required String body,
@@ -78,44 +137,15 @@ class NotificationsRepository {
     DateTime? scheduledAt,
   }) async {
     try {
-      // The edge function inserts the notification row into the DB AND sends
-      // FCM. We don't insert here — doing so caused duplicate rows because
-      // the edge function also inserts. Realtime picks up the DB row inserted
-      // by the edge function for foregrounded student apps.
-      //
-      // If saveToDb is false (e.g. challenge notifications), the edge function
-      // skips database insertion and only delivers the FCM push.
-
-      // 2. FCM push — reaches backgrounded / killed student apps.
-      //    Build the audience object the edge function expects.
-      final String edgeAudience;
-      String? edgeTargetStream;
-      String? edgeTargetStatus;
-      String? edgeUserId;
-
-      final aud = audience.trim().toLowerCase();
-      if (aud == 'all') {
-        edgeAudience = 'all';
-      } else if (aud.startsWith('stream:')) {
-        edgeAudience = 'stream';
-        edgeTargetStream = aud.substring(7).trim().toLowerCase();
-      } else if (aud.startsWith('status:')) {
-        edgeAudience = 'status';
-        edgeTargetStatus = aud.substring(7).trim().toLowerCase();
-      } else if (aud.startsWith('user:')) {
-        edgeAudience = 'user';
-        edgeUserId = audience.substring(5).trim();
-      } else {
-        edgeAudience = 'all';
-      }
-
-      final effectivePayload = <String, dynamic>{
-        ...payload,
-        if (scheduledAt != null)
-          'scheduled_at': scheduledAt.toUtc().toIso8601String(),
-        if (scheduledAt != null)
-          'scheduled_at_eat': EthiopianTimeHelper.formatDateTimeWithEth(scheduledAt),
-      };
+      final requestBody = buildBroadcastRequestBody(
+        title: title,
+        body: body,
+        type: type,
+        audience: audience,
+        payload: payload,
+        saveToDb: saveToDb,
+        scheduledAt: scheduledAt,
+      );
 
       final response = await http
           .post(
@@ -125,20 +155,7 @@ class NotificationsRepository {
               'Authorization': 'Bearer ${AppEnv.supabaseApiKey}',
               'x-webhook-secret': AppEnv.pushWebhookSecret,
             },
-            body: jsonEncode({
-              'event': 'announcement',
-              'title': title,
-              'body': body,
-              'type': type,
-              'audience': edgeAudience,
-              'target_stream': ?edgeTargetStream,
-              'target_status': ?edgeTargetStatus,
-              'user_id': ?edgeUserId,
-              if (scheduledAt != null)
-                'scheduled_at': scheduledAt.toUtc().toIso8601String(),
-              'payload': effectivePayload,
-              'skip_db': !saveToDb,
-            }),
+            body: jsonEncode(requestBody),
           )
           .timeout(const Duration(seconds: 30));
 
@@ -149,12 +166,20 @@ class NotificationsRepository {
         );
       }
       if (response.statusCode != 200) {
-        // Non-fatal: DB row is already saved, Realtime will deliver it.
-        // Log but don't surface as an error to the admin.
         debugPrint(
           '[NotificationsRepository] FCM push failed '
           '(${response.statusCode}): ${response.body}',
         );
+      } else {
+        try {
+          final decoded = jsonDecode(response.body);
+          if (decoded is Map && decoded['db_skipped'] == true) {
+            debugPrint(
+              '[NotificationsRepository] DB insert skipped by edge function: '
+              '${decoded['db_skip_reason'] ?? 'unspecified'}',
+            );
+          }
+        } catch (_) {}
       }
     } catch (e) {
       throw AppExceptionHandler.handle(e);

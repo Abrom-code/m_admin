@@ -138,7 +138,7 @@ class _ChallengesListScreenState extends State<ChallengesListScreen> {
 
                     // Search input
                     SizedBox(
-                      width: 190,
+                      width: 220,
                       height: 32,
                       child: TextField(
                         controller: _ctrl.searchCtrl,
@@ -148,7 +148,7 @@ class _ChallengesListScreenState extends State<ChallengesListScreen> {
                         autofocus: false,
                         style: const TextStyle(fontSize: 11.5),
                         decoration: InputDecoration(
-                          hintText: 'Search title, subject...',
+                          hintText: 'Search title, subject, status, stream, ID...',
                           hintStyle: const TextStyle(fontSize: 11),
                           prefixIcon: const Icon(Iconsax.search_normal_copy, size: 13),
                           suffixIcon: Obx(() => _ctrl.searchQuery.value.isNotEmpty
@@ -201,6 +201,26 @@ class _ChallengesListScreenState extends State<ChallengesListScreen> {
                     ),
 
                     const SizedBox(width: AppSizes.md),
+                    const Text('Stream: ', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600)),
+                    Obx(
+                      () => DropdownButton<String>(
+                        value: _ctrl.audienceFilter.value,
+                        underline: const SizedBox.shrink(),
+                        items: const [
+                          DropdownMenuItem(value: 'all', child: Text('All Streams', style: TextStyle(fontSize: 11))),
+                          DropdownMenuItem(value: 'natural', child: Text('Natural', style: TextStyle(fontSize: 11))),
+                          DropdownMenuItem(value: 'social', child: Text('Social', style: TextStyle(fontSize: 11))),
+                          DropdownMenuItem(value: 'both', child: Text('Both', style: TextStyle(fontSize: 11))),
+                        ],
+                        onChanged: (v) {
+                          if (v == null) return;
+                          FocusManager.instance.primaryFocus?.unfocus();
+                          _ctrl.setAudienceFilter(v);
+                        },
+                      ),
+                    ),
+
+                    const SizedBox(width: AppSizes.md),
                     const Text('Status: ', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600)),
                     const SizedBox(width: 4),
 
@@ -243,6 +263,25 @@ class _ChallengesListScreenState extends State<ChallengesListScreen> {
                         }).toList(),
                       );
                     }),
+
+                    Obx(() {
+                      if (!_ctrl.hasActiveFilters) return const SizedBox.shrink();
+                      return Padding(
+                        padding: const EdgeInsets.only(left: 4),
+                        child: TextButton.icon(
+                          onPressed: () {
+                            FocusManager.instance.primaryFocus?.unfocus();
+                            _ctrl.clearFilters();
+                          },
+                          style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                          ),
+                          icon: const Icon(Icons.close_rounded, size: 13),
+                          label: const Text('Reset', style: TextStyle(fontSize: 11)),
+                        ),
+                      );
+                    }),
                   ],
                 ),
               ),
@@ -283,9 +322,13 @@ class _ChallengesListScreenState extends State<ChallengesListScreen> {
                             ),
                             const SizedBox(width: 8),
                             Text(
-                              _ctrl.statusFilter.value == 'all'
+                              !_ctrl.hasActiveFilters
                                   ? 'Live & Scheduled Challenges'
-                                  : '${_ctrl.statusFilter.value.capitalizeFirst} Challenges',
+                                  : _ctrl.statusFilter.value != 'all'
+                                      ? '${_ctrl.statusFilter.value.capitalizeFirst} Challenges'
+                                      : _ctrl.searchQuery.value.trim().isNotEmpty
+                                          ? 'Search Results (All Statuses)'
+                                          : 'Filtered Challenges (All Statuses)',
                               style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.bold),
                             ),
                             const SizedBox(width: 6),
@@ -320,13 +363,27 @@ class _ChallengesListScreenState extends State<ChallengesListScreen> {
                                 Icon(Iconsax.cup_copy, size: 32, color: dark ? Colors.white24 : AppColors.textSecondary),
                                 const SizedBox(height: 8),
                                 Text(
-                                  _ctrl.statusFilter.value == 'all'
-                                      ? 'No live or scheduled challenges'
-                                      : 'No ${_ctrl.statusFilter.value} challenges found',
+                                  _ctrl.hasActiveFilters
+                                      ? 'No matching challenges found'
+                                      : 'No live or scheduled challenges',
                                   style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
                                 ),
                                 const SizedBox(height: 2),
-                                const Text('Active and scheduled rounds will appear here. Drafts are managed under each subject below.', textAlign: TextAlign.center, style: TextStyle(fontSize: 11, color: AppColors.textSecondary)),
+                                Text(
+                                  _ctrl.hasActiveFilters
+                                      ? 'Try a different keyword or reset the active search and filters.'
+                                      : 'Active and scheduled rounds will appear here. Search above or open a subject below to view drafts and closed rounds.',
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(fontSize: 11, color: AppColors.textSecondary),
+                                ),
+                                if (_ctrl.hasActiveFilters) ...[
+                                  const SizedBox(height: 8),
+                                  TextButton.icon(
+                                    onPressed: _ctrl.clearFilters,
+                                    icon: const Icon(Icons.close_rounded, size: 14),
+                                    label: const Text('Reset filters', style: TextStyle(fontSize: 11.5)),
+                                  ),
+                                ],
                               ],
                             ),
                           )

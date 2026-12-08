@@ -60,15 +60,47 @@ class _NotificationComposeScreenState extends State<NotificationComposeScreen> {
     'user': 'Specific user',
   };
 
+  bool _restoredSentDraft = false;
+
   @override
   void initState() {
     super.initState();
+    final saved = widget.controller.draft.value;
+    if (saved != null && saved.hasContent) {
+      _titleCtrl.text = saved.title;
+      _bodyCtrl.text = saved.body;
+      _type = _types.containsKey(saved.type) ? saved.type : 'announcement';
+      _audience = _audienceOptions.containsKey(saved.audience)
+          ? saved.audience
+          : 'all';
+      _selectedUser = _audience == 'user' ? saved.selectedUser : null;
+      final scheduled = saved.scheduledAt;
+      _scheduledAt = (scheduled != null && scheduled.isAfter(DateTime.now()))
+          ? scheduled
+          : null;
+      _restoredSentDraft = saved.wasSent;
+    }
     _titleCtrl.addListener(_onTextChanged);
     _bodyCtrl.addListener(_onTextChanged);
   }
 
+  void _syncDraft({bool wasSent = false}) {
+    widget.controller.saveDraft(
+      title: _titleCtrl.text,
+      body: _bodyCtrl.text,
+      type: _type,
+      audience: _audience,
+      selectedUser: _audience == 'user' ? _selectedUser : null,
+      scheduledAt: _scheduledAt,
+      wasSent: wasSent,
+    );
+  }
+
   void _onTextChanged() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    _restoredSentDraft = false;
+    _syncDraft();
+    setState(() {});
   }
 
   @override
@@ -168,7 +200,11 @@ class _NotificationComposeScreenState extends State<NotificationComposeScreen> {
       SnackbarHelper.warning('Invalid Time', 'Scheduled time must be in the future.');
       return;
     }
-    setState(() => _scheduledAt = picked);
+    setState(() {
+      _scheduledAt = picked;
+      _restoredSentDraft = false;
+    });
+    _syncDraft();
   }
 
   Future<void> _submit() async {
@@ -193,6 +229,9 @@ class _NotificationComposeScreenState extends State<NotificationComposeScreen> {
     );
 
     if (ok && mounted) {
+      // Keep the sent notification as a reusable session draft until cleared
+      // or the app closes completely.
+      _syncDraft(wasSent: true);
       if (_scheduledAt != null) {
         SnackbarHelper.success(
           'Notification Scheduled',
@@ -207,16 +246,7 @@ class _NotificationComposeScreenState extends State<NotificationComposeScreen> {
       if (Navigator.of(context).canPop()) {
         Navigator.of(context).pop(true);
       } else {
-        _titleCtrl.clear();
-        _bodyCtrl.clear();
-        _userSearchCtrl.clear();
-        setState(() {
-          _type = 'announcement';
-          _audience = 'all';
-          _selectedUser = null;
-          _userResults = [];
-          _scheduledAt = null;
-        });
+        setState(() => _restoredSentDraft = true);
       }
     }
   }
@@ -252,6 +282,54 @@ class _NotificationComposeScreenState extends State<NotificationComposeScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      if (_restoredSentDraft ||
+                          widget.controller.draft.value?.hasContent == true) ...[
+                        Container(
+                          width: double.infinity,
+                          margin: const EdgeInsets.only(bottom: AppSizes.sm),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: AppSizes.sm,
+                            vertical: AppSizes.xs,
+                          ),
+                          decoration: BoxDecoration(
+                            color: (_restoredSentDraft
+                                    ? AppColors.primary
+                                    : AppColors.warning)
+                                .withValues(alpha: 0.1),
+                            borderRadius: BorderRadius.circular(
+                              AppSizes.borderRadiusSm,
+                            ),
+                            border: Border.all(
+                              color: (_restoredSentDraft
+                                      ? AppColors.primary
+                                      : AppColors.warning)
+                                  .withValues(alpha: 0.35),
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                _restoredSentDraft
+                                    ? Iconsax.document_copy
+                                    : Iconsax.edit_2_copy,
+                                size: 15,
+                                color: _restoredSentDraft
+                                    ? AppColors.primary
+                                    : AppColors.warning,
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  _restoredSentDraft
+                                      ? 'Session draft from last sent notification — edit & resend, or tap Clear.'
+                                      : 'Unsent session draft saved automatically until Clear or app close.',
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                       Row(
                         children: [
                           Expanded(
@@ -273,7 +351,13 @@ class _NotificationComposeScreenState extends State<NotificationComposeScreen> {
                                     ),
                                   ),
                               ],
-                              onChanged: (v) => setState(() => _type = v ?? _type),
+                              onChanged: (v) {
+                                setState(() {
+                                  _type = v ?? _type;
+                                  _restoredSentDraft = false;
+                                });
+                                _syncDraft();
+                              },
                             ),
                           ),
                           const SizedBox(width: AppSizes.sm),
@@ -298,14 +382,18 @@ class _NotificationComposeScreenState extends State<NotificationComposeScreen> {
                                     ),
                                   ),
                               ],
-                              onChanged: (v) => setState(() {
-                                _audience = v ?? _audience;
-                                if (_audience != 'user') {
-                                  _selectedUser = null;
-                                  _userResults = [];
-                                  _userSearchCtrl.clear();
-                                }
-                              }),
+                              onChanged: (v) {
+                                setState(() {
+                                  _audience = v ?? _audience;
+                                  if (_audience != 'user') {
+                                    _selectedUser = null;
+                                    _userResults = [];
+                                    _userSearchCtrl.clear();
+                                  }
+                                  _restoredSentDraft = false;
+                                });
+                                _syncDraft();
+                              },
                             ),
                           ),
                         ],
@@ -316,11 +404,15 @@ class _NotificationComposeScreenState extends State<NotificationComposeScreen> {
                         if (_selectedUser != null)
                           _SelectedUserChip(
                             user: _selectedUser!,
-                            onRemove: () => setState(() {
-                              _selectedUser = null;
-                              _userResults = [];
-                              _userSearchCtrl.clear();
-                            }),
+                            onRemove: () {
+                              setState(() {
+                                _selectedUser = null;
+                                _userResults = [];
+                                _userSearchCtrl.clear();
+                                _restoredSentDraft = false;
+                              });
+                              _syncDraft();
+                            },
                           )
                         else ...[
                           TextField(
@@ -372,11 +464,15 @@ class _NotificationComposeScreenState extends State<NotificationComposeScreen> {
                                       ),
                                     _UserResultTile(
                                       user: _userResults[i],
-                                      onTap: () => setState(() {
-                                        _selectedUser = _userResults[i];
-                                        _userResults = [];
-                                        _userSearchCtrl.clear();
-                                      }),
+                                      onTap: () {
+                                        setState(() {
+                                          _selectedUser = _userResults[i];
+                                          _userResults = [];
+                                          _userSearchCtrl.clear();
+                                          _restoredSentDraft = false;
+                                        });
+                                        _syncDraft();
+                                      },
                                     ),
                                   ],
                                 ],
@@ -525,7 +621,13 @@ class _NotificationComposeScreenState extends State<NotificationComposeScreen> {
                         IconButton(
                           tooltip: 'Clear Schedule',
                           icon: const Icon(Icons.close_rounded, size: 16),
-                          onPressed: () => setState(() => _scheduledAt = null),
+                          onPressed: () {
+                            setState(() {
+                              _scheduledAt = null;
+                              _restoredSentDraft = false;
+                            });
+                            _syncDraft();
+                          },
                         ),
                       ],
                     ),
@@ -543,15 +645,21 @@ class _NotificationComposeScreenState extends State<NotificationComposeScreen> {
                         onPressed: widget.controller.isSending.value
                             ? null
                             : () {
+                                widget.controller.clearDraft();
+                                _titleCtrl.removeListener(_onTextChanged);
+                                _bodyCtrl.removeListener(_onTextChanged);
                                 _titleCtrl.clear();
                                 _bodyCtrl.clear();
                                 _userSearchCtrl.clear();
+                                _titleCtrl.addListener(_onTextChanged);
+                                _bodyCtrl.addListener(_onTextChanged);
                                 setState(() {
                                   _type = 'announcement';
                                   _audience = 'all';
                                   _selectedUser = null;
                                   _userResults = [];
                                   _scheduledAt = null;
+                                  _restoredSentDraft = false;
                                 });
                               },
                         style: OutlinedButton.styleFrom(

@@ -13,6 +13,7 @@ import 'package:m_admin/utils/helpers/ethiopian_time_helper.dart';
 ///   is_archived bool
 ///   created_at timestamptz
 ///   target_stream text? (null = global broadcast)
+///   target_status text? (null = all subscription statuses)
 class AdminNotificationModel {
   const AdminNotificationModel({
     required this.id,
@@ -23,6 +24,7 @@ class AdminNotificationModel {
     required this.payload,
     this.userId,
     this.targetStream,
+    this.targetStatus,
     this.createdAt,
     this.isArchived = false,
   });
@@ -36,6 +38,7 @@ class AdminNotificationModel {
   final bool isRead;
   final bool isArchived;
   final String? targetStream;
+  final String? targetStatus;
   final DateTime? createdAt;
 
   bool get isBroadcast => userId == null;
@@ -61,25 +64,44 @@ class AdminNotificationModel {
 
   String get audienceLabel {
     if (userId != null) return 'User';
+    if (targetStatus != null && targetStatus!.isNotEmpty) {
+      return switch (targetStatus!.toLowerCase()) {
+        'inactive' => 'Inactive users',
+        'active' => 'Active (premium)',
+        'pending' => 'Pending users',
+        final s => 'Status: $s',
+      };
+    }
     if (targetStream != null && targetStream!.isNotEmpty) {
       return 'Stream: $targetStream';
     }
     return 'All students';
   }
 
+  static String? _normalizeTargetStatus(dynamic raw) {
+    final clean = raw?.toString().trim().toLowerCase() ?? '';
+    if (clean.isEmpty || clean == 'all' || clean == 'both') return null;
+    return clean;
+  }
+
   factory AdminNotificationModel.fromJson(Map<String, dynamic> json) {
+    final parsedPayload = json['payload'] is Map
+        ? Map<String, dynamic>.from(json['payload'] as Map)
+        : const <String, dynamic>{};
+
     return AdminNotificationModel(
       id: AppHelperFunctions.toInt(json['id']) ?? 0,
       userId: json['user_id']?.toString(),
       title: json['title']?.toString() ?? '',
       body: json['body']?.toString() ?? '',
       type: json['type']?.toString() ?? 'announcement',
-      payload: json['payload'] is Map
-          ? Map<String, dynamic>.from(json['payload'] as Map)
-          : const {},
+      payload: parsedPayload,
       isRead: json['is_read'] == true,
       isArchived: json['is_archived'] == true,
       targetStream: json['target_stream']?.toString(),
+      targetStatus: _normalizeTargetStatus(
+        json['target_status'] ?? parsedPayload['target_status'],
+      ),
       createdAt: json['created_at'] == null
           ? null
           : EthiopianTimeHelper.parseToEastAfricaTime(json['created_at']),

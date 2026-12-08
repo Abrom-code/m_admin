@@ -350,31 +350,133 @@ async function sendFcmToTokens(
   return { total: tokens.length, sent, failed, errors };
 }
 
+async function sendFcmToTopic(
+  topic: string,
+  data: Record<string, string>,
+): Promise<{ ok: boolean; error?: string }> {
+  const accessToken = await getAccessToken();
+  if (!accessToken) {
+    console.warn(`sendFcmToTopic: access token unavailable for topic ${topic}`);
+    return { ok: false, error: "FCM authentication unavailable" };
+  }
+
+  try {
+    const res = await fetch(
+      `https://fcm.googleapis.com/v1/projects/${FCM_PROJECT_ID}/messages:send`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          message: {
+            topic,
+            data,
+            android: {
+              priority: "high",
+            },
+            apns: {
+              headers: {
+                "apns-priority": "10",
+                "apns-push-type": "background",
+              },
+              payload: {
+                aps: {
+                  "content-available": 1,
+                  sound: "default",
+                },
+              },
+            },
+          },
+        }),
+      },
+    );
+
+    if (!res.ok) {
+      const err = await res.text();
+      console.error(`sendFcmToTopic [${res.status}] error:`, err);
+      return { ok: false, error: err };
+    }
+    console.log(`sendFcmToTopic: broadcast successful for topic=${topic}`);
+    return { ok: true };
+  } catch (err: any) {
+    console.error(`sendFcmToTopic exception:`, err);
+    return { ok: false, error: String(err) };
+  }
+}
+
+async function fetchTokensWithPaging(
+  filterFn: (query: any) => any,
+): Promise<string[]> {
+  const supabase = getSupabaseClient();
+  const allTokens = new Set<string>();
+  const pageSize = 1000;
+  let page = 0;
+  let hasMore = true;
+
+  while (hasMore) {
+    let query = supabase
+      .from("users")
+      .select("fcm_token")
+      .not("fcm_token", "is", null)
+      .neq("fcm_token", "")
+      .range(page * pageSize, (page + 1) * pageSize - 1);
+
+    query = filterFn(query);
+
+    const { data: users, error } = await query;
+    if (error) {
+      console.error("fetchTokensWithPaging error:", error);
+      break;
+    }
+
+    if (!users || users.length === 0) {
+      break;
+    }
+
+    for (const u of users) {
+      const t = u.fcm_token?.trim();
+      if (t) allTokens.add(t);
+    }
+
+    if (users.length < pageSize) {
+      hasMore = false;
+    } else {
+      page++;
+    }
+  }
+
+  return Array.from(allTokens);
+}
+
 async function sendFcmToStream(
   stream: string | null,
   notification: { title: string; body: string },
   data: Record<string, string>,
 ) {
-  const supabase = getSupabaseClient();
-
-  let query = supabase
-    .from("users")
-    .select("fcm_token")
-    .not("fcm_token", "is", null);
-
-  if (stream && stream !== "both" && stream !== "common" && stream !== "all") {
-    query = query.ilike("stream", stream);
+  let cleanStream: "natural" | "social" | null = null;
+  if (stream) {
+    const s = stream.trim().toLowerCase();
+    if (s === "natural" || s.startsWith("nat")) cleanStream = "natural";
+    else if (s === "social" || s.startsWith("soc")) cleanStream = "social";
   }
 
-  const { data: users, error } = await query;
-  if (error) {
-    console.error("sendFcmToStream: failed to fetch tokens", error);
-    return { total: 0, sent: 0, failed: 0, errors: [`DB query error: ${error.message}`] };
-  }
+  // 1. Instant Topic Broadcast
+  const topicName = cleanStream === "natural"
+    ? "natural"
+    : (cleanStream === "social" ? "social" : "all_users");
+  await sendFcmToTopic(topicName, data);
 
-  const tokens: string[] = (users ?? [])
-    .map((u: { fcm_token?: string | null }) => u.fcm_token?.trim() ?? "")
-    .filter((t) => t.length > 0);
+  // 2. Paginated Token Retrieval (bypasses PostgREST 1,000 row limit)
+  const tokens = await fetchTokensWithPaging((query) => {
+    if (cleanStream === "natural") {
+      return query.or("stream.ilike.nat%,stream.is.null,stream.eq.''");
+    } else if (cleanStream === "social") {
+      return query.ilike("stream", "soc%");
+    }
+    return query;
+  });
 
   console.log(`sendFcmToStream: stream=${stream ?? "all"} → ${tokens.length} token(s)`);
   return await sendFcmToTokens(tokens, notification, data);
@@ -385,23 +487,25 @@ async function sendFcmToStatus(
   notification: { title: string; body: string },
   data: Record<string, string>,
 ) {
-  const supabase = getSupabaseClient();
-  const { data: users, error } = await supabase
-    .from("users")
-    .select("fcm_token")
-    .not("fcm_token", "is", null)
-    .ilike("subscription_status", status);
+  const normStatus = status.trim().toLowerCase();
+  const nowIso = new Date().toISOString();
 
-  if (error) {
-    console.error("sendFcmToStatus: failed to fetch tokens", error);
-    return { total: 0, sent: 0, failed: 0, errors: [`DB query error: ${error.message}`] };
-  }
+  // Paginated Token Retrieval (no 1,000 row cap cutoff)
+  const tokens = await fetchTokensWithPaging((query) => {
+    if (normStatus === "active") {
+      return query
+        .ilike("subscription_status", "active")
+        .or(`subscription_expires_at.is.null,subscription_expires_at.gt.${nowIso}`);
+    }
+    if (normStatus === "inactive") {
+      return query.or(
+        `subscription_status.ilike.inactive,subscription_status.is.null,and(subscription_status.ilike.active,subscription_expires_at.lte.${nowIso})`,
+      );
+    }
+    return query.ilike("subscription_status", normStatus);
+  });
 
-  const tokens: string[] = (users ?? [])
-    .map((u: { fcm_token?: string | null }) => u.fcm_token?.trim() ?? "")
-    .filter((t) => t.length > 0);
-
-  console.log(`sendFcmToStatus: status=${status} → ${tokens.length} token(s) (found ${(users ?? []).length} users)`);
+  console.log(`sendFcmToStatus: status=${normStatus} → ${tokens.length} token(s)`);
   return await sendFcmToTokens(tokens, notification, data);
 }
 
@@ -511,7 +615,13 @@ async function handleNewTest(body: NewTestBody) {
   const fcmResult = await sendFcmToStream(
     targetStream,
     { title, body: notifBody },
-    { type: "new_content", title, body: notifBody, ...payload },
+    {
+      type: "new_content",
+      title,
+      body: notifBody,
+      ...(inserted?.id != null ? { notification_id: String(inserted.id) } : {}),
+      ...payload,
+    },
   );
 
   return { ok: true, notification_id: inserted?.id ?? null, fcm: fcmResult };
@@ -676,9 +786,27 @@ async function handleAnnouncement(body: AnnouncementBody) {
   if (body.target_status) targetStatus = body.target_status.trim().toLowerCase();
   if (body.user_id) targetUserId = body.user_id.trim();
 
-  // Normalize stream
-  if (targetStream === "both" || targetStream === "common" || targetStream === "all") {
-    targetStream = null;
+  // Normalize stream & status
+  if (targetStream) {
+    const s = targetStream.trim().toLowerCase();
+    if (s === "both" || s === "common" || s === "all" || s === "") {
+      targetStream = null;
+    } else if (s === "natural" || s.startsWith("nat")) {
+      targetStream = "natural";
+    } else if (s === "social" || s.startsWith("soc")) {
+      targetStream = "social";
+    }
+  }
+  if (targetStatus) {
+    const st = targetStatus.trim().toLowerCase();
+    targetStatus = (st === "all" || st === "both" || st === "") ? null : st;
+  }
+
+  if (audienceType === "status" && !targetStatus) {
+    return { ok: false, error: "missing target_status for status audience" };
+  }
+  if (audienceType === "user" && !targetUserId) {
+    return { ok: false, error: "missing user_id for user audience" };
   }
 
   const supabase = getSupabaseClient();
@@ -700,9 +828,12 @@ async function handleAnnouncement(body: AnnouncementBody) {
   const rawType = (body.type ?? "").trim().toLowerCase().replace(/[\s-]+/g, "_");
   const notifType = (rawType && allowedTypes.includes(rawType)) ? rawType : "announcement";
 
-  const payloadType = (body.payload && typeof body.payload === "object")
-    ? String((body.payload as Record<string, unknown>).type || "").toLowerCase()
-    : "";
+  const effectivePayload: Record<string, unknown> = {
+    ...(body.payload && typeof body.payload === "object" ? body.payload : {}),
+    ...(targetStatus ? { target_status: targetStatus } : {}),
+  };
+
+  const payloadType = String(effectivePayload.type || "").toLowerCase();
 
   // Challenge notifications must not be stored on Supabase — push FCM only
   const isChallenge =
@@ -720,6 +851,10 @@ async function handleAnnouncement(body: AnnouncementBody) {
     isChallenge;
 
   let insertedId: number | string | null = null;
+  let dbSkipped = shouldSkipDb;
+  let dbSkipReason: string | null = shouldSkipDb
+    ? (isChallenge ? "challenge_fcm_only" : "skip_db_requested")
+    : null;
 
   if (!shouldSkipDb) {
     // Build insert payload
@@ -729,7 +864,8 @@ async function handleAnnouncement(body: AnnouncementBody) {
       body: notifBody,
       type: notifType,
       target_stream: targetStream,
-      payload: body.payload ?? {},
+      ...(targetStatus ? { target_status: targetStatus } : {}),
+      payload: effectivePayload,
       is_read: false,
     };
 
@@ -757,10 +893,26 @@ async function handleAnnouncement(body: AnnouncementBody) {
     }
 
     if (insertError) {
-      console.error("handleAnnouncement: insert failed", insertError);
-      return { ok: false, error: insertError.message };
+      const errMsg = insertError.message ?? "";
+      const missingTargetStatusCol =
+        targetStatus != null &&
+        errMsg.toLowerCase().includes("target_status");
+
+      if (missingTargetStatusCol) {
+        // Security guard: never insert a status-targeted notification as an
+        // unprotected user_id=NULL broadcast when DB lacks target_status + RLS.
+        console.warn(
+          "handleAnnouncement: target_status column not found in public.notifications — skipping DB insert to prevent active users from accessing status-targeted broadcast. Deliver via FCM only until migration 0027_notifications_target_status.sql is run.",
+        );
+        dbSkipped = true;
+        dbSkipReason = "target_status column not yet migrated on public.notifications";
+      } else {
+        console.error("handleAnnouncement: insert failed", insertError);
+        return { ok: false, error: insertError.message };
+      }
+    } else {
+      insertedId = inserted?.id ?? null;
     }
-    insertedId = inserted?.id ?? null;
   } else {
     console.log(`handleAnnouncement: skipping Supabase notifications DB insert (isChallenge=${isChallenge}, skip_db=${body.skip_db})`);
   }
@@ -769,10 +921,11 @@ async function handleAnnouncement(body: AnnouncementBody) {
   // IMPORTANT: title and body MUST be in the data payload because the student
   // app's background handler reads from message.data['title'] / message.data['body']
   // (the notification field is not accessible in the background isolate on Android).
-  const customData = sanitizeFcmData(body.payload);
+  const customData = sanitizeFcmData(effectivePayload);
   const data: Record<string, string> = {
     type: notifType,
     ...(insertedId ? { notification_id: String(insertedId) } : {}),
+    ...(targetStatus ? { target_status: targetStatus } : {}),
     title,
     body: notifBody,
     ...customData,
@@ -791,6 +944,7 @@ async function handleAnnouncement(body: AnnouncementBody) {
       notification_id: insertedId,
       scheduled: true,
       scheduled_at: scheduledAtRaw,
+      ...(dbSkipped ? { db_skipped: true, db_skip_reason: dbSkipReason } : {}),
     };
   }
 
@@ -798,7 +952,7 @@ async function handleAnnouncement(body: AnnouncementBody) {
   try {
     if (audienceType === "user" && token) {
       const res = await sendFcmToToken(token, { title, body: notifBody }, data);
-      fcmResult = { total: 1, sent: res.ok ? 1 : 0, failed: res.ok ? 0 : 1 };
+      fcmResult = { total: 1, sent: res.ok ? 1 : 0, failed: res.ok ? 0 : 1, error: (res as any).error, status: (res as any).status };
     } else if (audienceType === "stream" && targetStream) {
       fcmResult = await sendFcmToStream(targetStream, { title, body: notifBody }, data);
     } else if (audienceType === "status" && targetStatus) {
@@ -814,7 +968,8 @@ async function handleAnnouncement(body: AnnouncementBody) {
 
   return {
     ok: true,
-    notification_id: inserted?.id ?? null,
+    notification_id: insertedId,
+    ...(dbSkipped ? { db_skipped: true, db_skip_reason: dbSkipReason } : {}),
     fcm: fcmResult,
   };
 }

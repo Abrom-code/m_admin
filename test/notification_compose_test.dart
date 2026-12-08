@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
+import 'package:m_admin/data/repositories/notifications_repository.dart';
 import 'package:m_admin/features/notifications/controllers/notifications_controller.dart';
 import 'package:m_admin/features/notifications/models/admin_notification_model.dart';
 import 'package:m_admin/features/notifications/screens/notification_compose_screen.dart';
 import 'package:m_admin/features/notifications/services/admin_notification_link_parser.dart';
+import 'package:m_admin/features/users/models/admin_user_model.dart';
 
 class _FakeNotificationsController extends GetxController
     implements NotificationsController {
@@ -25,7 +27,40 @@ class _FakeNotificationsController extends GetxController
   @override
   final errorMessage = RxnString();
   @override
+  final draft = Rxn<NotificationDraft>();
+  @override
+  bool get hasDraft => draft.value?.hasContent ?? false;
+  @override
   bool get allSelected => false;
+
+  int sendCalls = 0;
+
+  @override
+  void saveDraft({
+    required String title,
+    required String body,
+    required String type,
+    required String audience,
+    AdminUserModel? selectedUser,
+    DateTime? scheduledAt,
+    bool wasSent = false,
+  }) {
+    final next = NotificationDraft(
+      title: title,
+      body: body,
+      type: type,
+      audience: audience,
+      selectedUser: selectedUser,
+      scheduledAt: scheduledAt,
+      wasSent: wasSent,
+    );
+    draft.value = next.hasContent ? next : null;
+  }
+
+  @override
+  void clearDraft() {
+    draft.value = null;
+  }
 
   @override
   Future<bool> send({
@@ -35,6 +70,7 @@ class _FakeNotificationsController extends GetxController
     required String audience,
     DateTime? scheduledAt,
   }) async {
+    sendCalls++;
     return true;
   }
 
@@ -207,6 +243,225 @@ void main() {
       expect(find.text('Schedule'), findsOneWidget);
       expect(find.text('Send Notification'), findsOneWidget);
       expect(find.text('Clear'), findsOneWidget);
+    });
+  });
+
+  group('Status-Targeted Notification Payload & Model Tests', () {
+    test('buildBroadcastRequestBody embeds target_status in top-level and payload for status:inactive', () {
+      final body = NotificationsRepository.buildBroadcastRequestBody(
+        title: 'Unlock Full Access',
+        body: 'Upgrade today to unlock all exams.',
+        type: 'announcement',
+        audience: 'status:inactive',
+      );
+
+      expect(body['audience'], equals('status'));
+      expect(body['target_status'], equals('inactive'));
+      expect(body['target_stream'], isNull);
+      expect(body['user_id'], isNull);
+      final payload = body['payload'] as Map<String, dynamic>;
+      expect(payload['target_status'], equals('inactive'));
+    });
+
+    test('buildBroadcastRequestBody handles stream and all audiences without target_status', () {
+      final streamBody = NotificationsRepository.buildBroadcastRequestBody(
+        title: 'Natural Exam',
+        body: 'Check Physics exam.',
+        type: 'new_content',
+        audience: 'stream:Natural',
+      );
+      expect(streamBody['audience'], equals('stream'));
+      expect(streamBody['target_stream'], equals('natural'));
+      expect(streamBody.containsKey('target_status'), isFalse);
+      expect((streamBody['payload'] as Map<String, dynamic>).containsKey('target_status'), isFalse);
+
+      final allBody = NotificationsRepository.buildBroadcastRequestBody(
+        title: 'Maintenance Notice',
+        body: 'Scheduled maintenance tonight.',
+        type: 'announcement',
+        audience: 'all',
+      );
+      expect(allBody['audience'], equals('all'));
+      expect(allBody.containsKey('target_status'), isFalse);
+    });
+
+    test('AdminNotificationModel parses target_status from column or payload and shows accurate audienceLabel', () {
+      final fromCol = AdminNotificationModel.fromJson({
+        'id': 101,
+        'user_id': null,
+        'title': 'Promo',
+        'body': 'For inactive students only',
+        'type': 'announcement',
+        'is_read': false,
+        'target_status': 'inactive',
+        'payload': <String, dynamic>{},
+      });
+      expect(fromCol.targetStatus, equals('inactive'));
+      expect(fromCol.audienceLabel, equals('Inactive users'));
+
+      final fromPayload = AdminNotificationModel.fromJson({
+        'id': 102,
+        'user_id': null,
+        'title': 'Premium Perk',
+        'body': 'Thank you for subscribing',
+        'type': 'announcement',
+        'is_read': false,
+        'payload': {'target_status': 'active'},
+      });
+      expect(fromPayload.targetStatus, equals('active'));
+      expect(fromPayload.audienceLabel, equals('Active (premium)'));
+
+      final global = AdminNotificationModel.fromJson({
+        'id': 103,
+        'user_id': null,
+        'title': 'General',
+        'body': 'For everyone',
+        'type': 'announcement',
+        'is_read': false,
+        'payload': <String, dynamic>{},
+      });
+      expect(global.targetStatus, isNull);
+      expect(global.audienceLabel, equals('All students'));
+    });
+  });
+
+  group('Session Notification Draft Tests', () {
+    testWidgets('keeps unsent draft on back and restores when reopened', (tester) async {
+      final fakeController = _FakeNotificationsController();
+
+      tester.view.physicalSize = const Size(700, 950);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() => tester.view.resetPhysicalSize());
+
+      await tester.pumpWidget(
+        GetMaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: Center(
+                child: ElevatedButton(
+                  onPressed: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) =>
+                            NotificationComposeScreen(controller: fakeController),
+                      ),
+                    );
+                  },
+                  child: const Text('Open Compose'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Open Compose'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Title'),
+        'Reminder Title',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Message Body'),
+        'Finish today practice',
+      );
+      await tester.pump();
+
+      expect(fakeController.hasDraft, isTrue);
+      expect(fakeController.draft.value?.wasSent, isFalse);
+
+      // Navigate back without sending
+      await tester.tap(find.byIcon(Icons.arrow_back_rounded));
+      await tester.pumpAndSettle();
+
+      expect(fakeController.draft.value?.title, equals('Reminder Title'));
+      expect(fakeController.draft.value?.body, equals('Finish today practice'));
+      expect(fakeController.draft.value?.wasSent, isFalse);
+
+      // Reopen compose screen -> fields should be pre-filled
+      await tester.tap(find.text('Open Compose'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Reminder Title'), findsWidgets);
+      expect(find.text('Finish today practice'), findsWidgets);
+    });
+
+    testWidgets('keeps sent notification as reusable draft until Clear is pressed', (tester) async {
+      Get.testMode = true;
+      addTearDown(() => Get.testMode = false);
+      final fakeController = _FakeNotificationsController();
+
+      tester.view.physicalSize = const Size(700, 950);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() => tester.view.resetPhysicalSize());
+
+      await tester.pumpWidget(
+        GetMaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: Center(
+                child: ElevatedButton(
+                  onPressed: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) =>
+                            NotificationComposeScreen(controller: fakeController),
+                      ),
+                    );
+                  },
+                  child: const Text('Open Compose'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Open Compose'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Title'),
+        'Exam Update',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Message Body'),
+        'Mock challenge opens tonight.',
+      );
+      await tester.pump();
+
+      await tester.ensureVisible(find.text('Send Notification'));
+      await tester.tap(find.text('Send Notification'));
+      await tester.pumpAndSettle();
+
+      expect(fakeController.sendCalls, equals(1));
+      expect(fakeController.hasDraft, isTrue);
+      expect(fakeController.draft.value?.wasSent, isTrue);
+      expect(fakeController.draft.value?.title, equals('Exam Update'));
+      expect(
+        fakeController.draft.value?.body,
+        equals('Mock challenge opens tonight.'),
+      );
+
+      // Reopen compose screen -> sent draft should load and show banner
+      await tester.tap(find.text('Open Compose'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Exam Update'), findsWidgets);
+      expect(find.text('Mock challenge opens tonight.'), findsWidgets);
+      expect(
+        find.textContaining('Session draft from last sent notification'),
+        findsOneWidget,
+      );
+
+      // Tapping Clear clears both inputs and session draft
+      await tester.ensureVisible(find.text('Clear'));
+      await tester.tap(find.text('Clear'));
+      await tester.pumpAndSettle();
+
+      expect(fakeController.hasDraft, isFalse);
+      expect(fakeController.draft.value, isNull);
     });
   });
 }
