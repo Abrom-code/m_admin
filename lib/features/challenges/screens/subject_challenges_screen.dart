@@ -88,7 +88,7 @@ class _SubjectChallengesScreenState extends State<SubjectChallengesScreen> {
 
   void _openSetDialog({ChallengeQuestionSetModel? existing}) {
     final titleCtrl = TextEditingController(text: existing?.title ?? '');
-    var isPrem = existing?.isPremium ?? false;
+    var isPrem = existing?.isPremium ?? true;
 
     showDialog(
       context: context,

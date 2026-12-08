@@ -412,6 +412,39 @@ class _ChallengeSchedulerScreenState extends State<ChallengeSchedulerScreen> {
                           ],
                         );
                       }),
+                      const SizedBox(height: AppSizes.spaceBtwItems),
+                      Obx(() {
+                        final st = _ctrl.currentStatus.value.toLowerCase();
+                        final isClosedOrCompleted =
+                            st == 'closed' || st == 'archived' || st == 'completed';
+                        return Material(
+                          type: MaterialType.transparency,
+                          child: SwitchListTile(
+                            contentPadding: EdgeInsets.zero,
+                            value: isClosedOrCompleted ? true : _ctrl.isPremium.value,
+                            onChanged: isClosedOrCompleted
+                                ? null
+                                : (val) => _ctrl.isPremium.value = val,
+                            title: const Text(
+                              'Premium Challenge',
+                              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                            ),
+                            subtitle: Text(
+                              isClosedOrCompleted
+                                  ? 'Completed challenges are automatically locked to premium members.'
+                                  : 'Default is Premium. Toggle off to allow free students while live or scheduled.',
+                              style: const TextStyle(fontSize: 11, color: AppColors.textSecondary),
+                            ),
+                            secondary: Icon(
+                              Iconsax.crown_copy,
+                              color: (isClosedOrCompleted || _ctrl.isPremium.value)
+                                  ? AppColors.warning
+                                  : AppColors.textSecondary,
+                              size: 20,
+                            ),
+                          ),
+                        );
+                      }),
                     ],
                   ),
                 ),

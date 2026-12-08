@@ -185,6 +185,7 @@ class ChallengeRepository {
             final setRow = await _sb.from('challenge_question_sets').insert({
               'subject_id': subjectId,
               'title': title,
+              'is_premium': payload['is_premium'] ?? true,
             }).select('id').single();
             setId = setRow['id']?.toString();
           }

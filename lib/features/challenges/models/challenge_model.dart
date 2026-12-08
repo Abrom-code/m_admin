@@ -18,12 +18,14 @@ class ChallengeQuestionSetModel {
     this.createdBy,
     required this.createdAt,
     this.questionCount = 0,
-    this.isPremium = false,
+    this.isPremium = true,
   });
 
   factory ChallengeQuestionSetModel.fromJson(Map<String, dynamic> json) {
     final rawPrem = json['is_premium'];
-    final isPrem = rawPrem == true || rawPrem == 1 || rawPrem == 'true' || rawPrem == '1';
+    final isPrem = rawPrem == null
+        ? true
+        : (rawPrem == true || rawPrem == 1 || rawPrem == 'true' || rawPrem == '1');
 
     return ChallengeQuestionSetModel(
       id: json['id']?.toString() ?? '',
@@ -86,7 +88,7 @@ class LeaderboardChallengeModel {
     required this.createdAt,
     this.questionCount = 0,
     this.attemptCount = 0,
-    this.isPremium = false,
+    this.isPremium = true,
     this.reviewPolicy = 'on_completion',
   });
 
@@ -198,7 +200,9 @@ class LeaderboardChallengeModel {
     }
 
     final rawPrem = json['is_premium'];
-    var isPrem = rawPrem == true || rawPrem == 1 || rawPrem == 'true' || rawPrem == '1';
+    var isPrem = rawPrem == null
+        ? true
+        : (rawPrem == true || rawPrem == 1 || rawPrem == 'true' || rawPrem == '1');
     final st = (json['status']?.toString() ?? 'draft').toLowerCase();
     final parsedEndsAt = EthiopianTimeHelper.parseSupabaseUtc(json['ends_at']);
 

@@ -1,4 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:get/get.dart';
+import 'package:m_admin/features/challenges/controllers/challenge_editor_controller.dart';
+import 'package:m_admin/features/challenges/controllers/challenge_scheduler_controller.dart';
 import 'package:m_admin/features/challenges/models/challenge_model.dart';
 
 void main() {
@@ -180,6 +183,56 @@ void main() {
       final closedModel = liveModel.copyWith(status: 'closed');
       expect(closedModel.status, equals('closed'));
       expect(closedModel.isPremium, isTrue);
+    });
+
+    test('defaults isPremium to true when omitted from DB row or new controllers, while allowing override to false', () {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      Get.reset();
+      addTearDown(Get.reset);
+
+      final now = DateTime.now().toUtc();
+
+      // Model defaults when is_premium is null/omitted
+      final challengeWithoutFlag = LeaderboardChallengeModel.fromJson({
+        'id': 'chal-default-prem',
+        'set_id': 'set-default',
+        'subject_id': 1,
+        'title': 'Default Premium Draft',
+        'audience': 'both',
+        'status': 'draft',
+        'created_at': now.toIso8601String(),
+      });
+      expect(challengeWithoutFlag.isPremium, isTrue);
+
+      final setWithoutFlag = ChallengeQuestionSetModel.fromJson({
+        'id': 'set-default',
+        'subject_id': 1,
+        'title': 'Physics Question Set',
+        'created_at': now.toIso8601String(),
+      });
+      expect(setWithoutFlag.isPremium, isTrue);
+
+      final freeSet = ChallengeQuestionSetModel.fromJson({
+        'id': 'set-free',
+        'subject_id': 1,
+        'title': 'Free Question Set',
+        'is_premium': false,
+        'created_at': now.toIso8601String(),
+      });
+      expect(freeSet.isPremium, isFalse);
+
+      // Controllers default to premium = true and can be changed to false
+      final editorCtrl = ChallengeEditorController();
+      expect(editorCtrl.isPremium.value, isTrue);
+      editorCtrl.isPremium.value = false;
+      expect(editorCtrl.isPremium.value, isFalse);
+      editorCtrl.onClose();
+
+      final schedulerCtrl = ChallengeSchedulerController();
+      expect(schedulerCtrl.isPremium.value, isTrue);
+      schedulerCtrl.isPremium.value = false;
+      expect(schedulerCtrl.isPremium.value, isFalse);
+      schedulerCtrl.onClose();
     });
   });
 }

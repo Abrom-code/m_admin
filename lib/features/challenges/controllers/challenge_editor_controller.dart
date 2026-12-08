@@ -32,7 +32,7 @@ class ChallengeEditorController extends GetxController {
   final selectedSubjectId = RxnInt();
   final audience = 'both'.obs; // 'natural', 'social', 'both'
   final status = 'draft'.obs;
-  final isPremium = false.obs;
+  final isPremium = true.obs;
   final reviewPolicy = 'on_completion'.obs; // 'on_completion', 'when_closed'
 
   final startsAt = Rxn<DateTime>(EthiopianTimeHelper.defaultChallengeStartsAt());

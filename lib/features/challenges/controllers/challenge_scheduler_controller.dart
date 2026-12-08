@@ -27,6 +27,7 @@ class ChallengeSchedulerController extends GetxController {
   final startsAt = Rxn<DateTime>(EthiopianTimeHelper.defaultChallengeStartsAt());
   final endsAt = Rxn<DateTime>(EthiopianTimeHelper.defaultChallengeEndsAt());
   final currentStatus = 'draft'.obs;
+  final isPremium = true.obs;
   final selectedReviewPolicy = 'on_completion'.obs; // 'on_completion', 'when_closed'
 
   final questionSets = <ChallengeQuestionSetModel>[].obs;
@@ -76,6 +77,7 @@ class ChallengeSchedulerController extends GetxController {
         startsAt.value = ch.startsAt != null ? EthiopianTimeHelper.toEastAfricaTime(ch.startsAt!) : null;
         endsAt.value = ch.endsAt != null ? EthiopianTimeHelper.toEastAfricaTime(ch.endsAt!) : null;
         currentStatus.value = ch.status;
+        isPremium.value = ch.isPremium;
         selectedReviewPolicy.value = ch.reviewPolicy;
       } else if (preselectedSetId != null) {
         onSetSelected(preselectedSetId);
@@ -162,6 +164,7 @@ class ChallengeSchedulerController extends GetxController {
         if (startsAt.value != null) 'starts_at': EthiopianTimeHelper.eatToUtc(startsAt.value!).toIso8601String(),
         if (endsAt.value != null) 'ends_at': EthiopianTimeHelper.eatToUtc(endsAt.value!).toIso8601String(),
         'status': 'draft',
+        'is_premium': isPremium.value,
         'review_policy': selectedReviewPolicy.value,
       });
 
@@ -205,6 +208,7 @@ class ChallengeSchedulerController extends GetxController {
         'starts_at': EthiopianTimeHelper.eatToUtc(startsAt.value!).toIso8601String(),
         'ends_at': EthiopianTimeHelper.eatToUtc(endsAt.value!).toIso8601String(),
         'status': 'draft',
+        'is_premium': isPremium.value,
         'review_policy': selectedReviewPolicy.value,
       });
 
